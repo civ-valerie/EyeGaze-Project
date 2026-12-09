@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EyeGaze — Eye-Tracking Keyboard</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Status & Control Bar -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <span class="brand-title">EyeGaze</span>
+        <div id="face-status-pill" class="status-pill status-lost" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="face-status-text">Face lost</span>
+        </div>
+        <div id="blink-pill" class="status-pill status-blink hidden">
+          <span>Blink · Frozen</span>
+        </div>
+        <div id="calibration-badge" class="status-pill status-uncalibrated">
+          <span>Not calibrated</span>
+        </div>
+      </div>
+
+      <div class="controls-group">
+        <button id="btn-recalibrate" class="control-btn primary-btn" type="button">
+          Recalibrate
+        </button>
+        <button id="btn-toggle-webcam" class="control-btn" type="button" aria-pressed="false">
+          Webcam Preview
+        </button>
+        <button id="btn-toggle-debug" class="control-btn" type="button" aria-pressed="false">
+          Tuning &amp; Debug
+        </button>
+      </div>
+    </header>
+
+    <!-- Camera / Connection Warning Banner -->
+    <div id="alert-banner" class="alert-banner hidden" role="alert"></div>
+
+    <!-- Typed Text Output Area -->
+    <section class="output-section" aria-label="Typed text">
+      <div class="output-box" id="output-box">
+        <span id="typed-text" class="typed-text"></span><span class="caret" aria-hidden="true"></span>
+      </div>
+      <div class="output-meta">
+        <span id="dwell-indicator-label">Dwell: 900 ms · Cooldown: 400 ms</span>
+        <span id="char-count">0 chars</span>
+      </div>
+    </section>
+
+    <!--
+      Modular Text-Prediction Bar Slot:
+      Hidden by default until a prediction provider populates it via
+      keyboard.setPredictions(['HELLO', 'HELP', ...]).
+    -->
+    <section
+      id="prediction-bar-slot"
+      class="prediction-bar hidden"
+      aria-label="Text predictions"
+    ></section>
+
+    <!-- Large-Key High-Contrast On-Screen Keyboard -->
+    <main id="keyboard-container" class="keyboard-container" aria-label="On-screen gaze keyboard"></main>
+  </div>
+
+  <!-- Floating Gaze Cursor Overlay (pointer-events: none) -->
+  <div id="gaze-cursor" class="gaze-cursor hidden" aria-hidden="true">
+    <div class="gaze-cursor-ring"></div>
+    <div class="gaze-cursor-dot"></div>
+  </div>
+
+  <!-- Floating Toggleable Webcam Debug Thumbnail -->
+  <aside id="webcam-widget" class="webcam-widget hidden" aria-label="Live webcam preview">
+    <div class="webcam-widget-header">
+      <span id="webcam-status-label">Webcam</span>
+      <span id="webcam-fps-label">-- FPS</span>
+    </div>
+    <div class="webcam-frame-wrap">
+      <img id="webcam-preview-img" alt="Live webcam tracking preview" />
+      <div id="webcam-placeholder" class="webcam-placeholder">Waiting for camera frames…</div>
+    </div>
+  </aside>
+
+  <!-- Collapsible Tuning & Debug Panel -->
+  <aside id="debug-panel" class="debug-panel hidden" aria-label="Tracking tuning and debug panel">
+    <div class="debug-header">
+      <h2>Tuning &amp; Debug</h2>
+      <button id="btn-close-debug" class="icon-btn" type="button" aria-label="Close debug panel">✕</button>
+    </div>
+
+    <div class="debug-section">
+      <h3>Dwell Typing</h3>
+      <label class="slider-row">
+        <span>Dwell Time</span>
+        <strong id="val-dwell-ms">900 ms</strong>
+        <input id="slider-dwell-ms" type="range" min="300" max="2000" step="50" value="900" />
+      </label>
+      <label class="slider-row">
+        <span>Key Cooldown</span>
+        <strong id="val-cooldown-ms">400 ms</strong>
+        <input id="slider-cooldown-ms" type="range" min="150" max="1000" step="50" value="400" />
+      </label>
+    </div>
+
+    <div class="debug-section">
+      <h3>One-Euro Smoothing</h3>
+      <label class="slider-row">
+        <span>Min Cutoff (Steadiness)</span>
+        <strong id="val-min-cutoff">0.65</strong>
+        <input id="slider-min-cutoff" type="range" min="0.1" max="5.0" step="0.05" value="0.65" />
+      </label>
+      <label class="slider-row">
+        <span>Beta (Saccade Speed)</span>
+        <strong id="val-beta">0.08</strong>
+        <input id="slider-beta" type="range" min="0.0" max="0.5" step="0.01" value="0.08" />
+      </label>
+      <label class="slider-row">
+        <span>Blink Threshold</span>
+        <strong id="val-blink-threshold">0.38</strong>
+        <input id="slider-blink-threshold" type="range" min="0.2" max="0.8" step="0.02" value="0.38" />
+      </label>
+      <label class="toggle-row">
+        <input id="chk-show-cursor" type="checkbox" checked />
+        <span>Show floating gaze dot</span>
+      </label>
+    </div>
+
+    <div class="debug-section">
+      <h3>Live Telemetry</h3>
+      <dl class="telemetry-grid">
+        <div><dt>Socket</dt><dd id="tel-ws">Connecting…</dd></div>
+        <div><dt>FPS</dt><dd id="tel-fps">0.0</dd></div>
+        <div><dt>Gaze (x, y)</dt><dd id="tel-gaze">0.50, 0.50</dd></div>
+        <div><dt>Blink (L / R)</dt><dd id="tel-blink">0.00 / 0.00</dd></div>
+        <div><dt>Head Y/P/R</dt><dd id="tel-pose">--</dd></div>
+        <div><dt>Hovered Key</dt><dd id="tel-key">None</dd></div>
+      </dl>
+    </div>
+  </aside>
+
+  <!-- Calibration Full-Screen Overlay -->
+  <div id="calibration-overlay" class="calibration-overlay" role="dialog" aria-modal="true" aria-label="Gaze calibration">
+    <!-- Intro Step -->
+    <div id="cal-intro-card" class="cal-card">
+      <h1>Gaze &amp; Head-Movement Calibration</h1>
+      <p>
+        <strong>Step 1 (Grid):</strong> Follow each dot with your eyes as the ring turns amber and shrinks.<br />
+        <strong>Step 2 (Head Freedom):</strong> Keep your eyes locked on the center dot while slowly turning and shifting your head so tracking stays accurate when you move.
+      </p>
+      <div id="cal-intro-face-hint" class="cal-hint">Checking webcam &amp; face detection…</div>
+      <label class="cal-checkbox-row">
+        <input id="chk-head-sweep" type="checkbox" checked />
+        <span>Include 8s Head-Movement Calibration (recommended for head freedom)</span>
+      </label>
+      <div class="cal-actions">
+        <button id="btn-cal-start-25" class="control-btn primary-btn large-btn" type="button">
+          25-Point Precision (Best)
+        </button>
+        <button id="btn-cal-start-16" class="control-btn large-btn" type="button">
+          16-Point Balanced
+        </button>
+        <button id="btn-cal-start" class="control-btn large-btn" type="button">
+          9-Point Fast
+        </button>
+        <button id="btn-cal-skip" class="control-btn large-btn" type="button">
+          Close
+        </button>
+      </div>
+    </div>
+
+    <!-- Active Dot Stage -->
+    <div id="cal-stage" class="cal-stage hidden">
+      <div id="cal-progress-pill" class="cal-progress-pill">Point 1 of 25</div>
+      <div id="cal-sweep-banner" class="cal-sweep-banner hidden">
+        Keep your eyes glued to the center dot while moving your head
+      </div>
+      <button id="btn-cal-abort" class="control-btn cal-abort-btn" type="button">Cancel</button>
+      <div id="cal-target" class="cal-target">
+        <div id="cal-ring" class="cal-ring"></div>
+        <div class="cal-dot"></div>
+      </div>
+    </div>
+
+    <!-- Calibration Results Card + Corner Verification Targets -->
+    <div id="cal-verify-targets" class="cal-verify-targets hidden" aria-hidden="true">
+      <div class="verify-dot" style="left: 10vw; top: 10vh;"></div>
+      <div class="verify-dot" style="left: 90vw; top: 10vh;"></div>
+      <div class="verify-dot" style="left: 10vw; top: 90vh;"></div>
+      <div class="verify-dot" style="left: 90vw; top: 90vh;"></div>
+    </div>
+    <div id="cal-result-card" class="cal-card hidden">
+      <h2 id="cal-result-title">Calibration Complete</h2>
+      <div id="cal-quality-badge" class="quality-badge">Good</div>
+      <div id="cal-metrics-grid" class="cal-metrics-grid"></div>
+      <p id="cal-result-note" class="cal-note"></p>
+      <div class="cal-actions">
+        <button id="btn-cal-done" class="control-btn primary-btn large-btn" type="button">
+          Start Typing
+        </button>
+        <button id="btn-cal-retry" class="control-btn large-btn" type="button">
+          Recalibrate
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>
